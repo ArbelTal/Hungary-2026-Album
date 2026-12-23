@@ -4216,7 +4216,7 @@ function pose(){
   while(k<sheets.length)sheets[k++].hide()}
 
 // ---- camera (shows clear 3D perspective & volume whether closed or open)
-const cam={x:-W/2,w:1,az:.24,rot:0,rotTo:0,ready:false},zoom={v:1,to:1,x:0,z:0,tx:0,tz:0},tilt={x:0,y:0,tx:0,ty:0};
+const cam={x:-W/2,w:1,az:.24,ready:false},zoom={v:1,to:1,x:0,z:0,tx:0,tz:0},tilt={x:0,y:0,tx:0,ty:0};
 let vw=1,vh=1,top0=0,bot0=0;
 function resize(){
   vw=innerWidth;vh=innerHeight;single=vw/vh<1;
@@ -4232,9 +4232,7 @@ function aim(){
   // Find the closest distance at which the book fits between the title and the buttons.
   const place=d=>{
     camera.position.set(cam.x+Math.sin(az)*d,lookY+cosA*d,Math.cos(az)*sinA*d);
-    camera.lookAt(cam.x,lookY,0);
-    if(cam.rot)camera.rotateZ(cam.rot);
-    camera.updateMatrixWorld()};
+    camera.lookAt(cam.x,lookY,0);camera.updateMatrixWorld()};
   camera.clearViewOffset();
   let a=1,b=14,mid=0;
   for(let i=0;i<18;i++){const d=(a+b)/2;place(d);let y1=-9,y0=9,xm=0;
@@ -4246,7 +4244,6 @@ function aim(){
   if(zoom.v>1.001){const d=b/zoom.v,k=Math.min(1,(zoom.v-1)*1.5);
     camera.position.set(cam.x+zoom.x+Math.sin(az)*d*(1-k),lookY+cosA*d,zoom.z+Math.cos(az)*sinA*d);
     camera.lookAt(cam.x+zoom.x,lookY,zoom.z);
-    if(cam.rot)camera.rotateZ(cam.rot);
     camera.setViewOffset(vw,vh,0,(want-mid)*vh/2*(1-k)+(want*vh/2)*k,vw,vh)}
   camera.updateMatrixWorld()}
 function wanted(){
@@ -4283,7 +4280,7 @@ function step(dt){
   for(let i=L-2;i>=0;i--)if(pos[i]<pos[i+1])pos[i]=pos[i+1];// pages never pass through one another
   const[x,w,az]=wanted(),k=calm||!cam.ready?1:1-Math.exp(-dt*(single?6:10));
   const glide=(o,key,to,r)=>{const d=to-o[key];if(d){dirty=true;o[key]=Math.abs(d)<.0004?to:o[key]+d*r}};
-  glide(cam,'x',x,k);glide(cam,'w',w,k);glide(cam,'az',az,k);glide(cam,'rot',cam.rotTo,k);cam.ready=true;
+  glide(cam,'x',x,k);glide(cam,'w',w,k);glide(cam,'az',az,k);cam.ready=true;
   const kz=calm?1:1-Math.exp(-dt*14);glide(zoom,'v',zoom.to,kz);glide(zoom,'x',zoom.to>1?zoom.tx:0,kz);glide(zoom,'z',zoom.to>1?zoom.tz:0,kz);
   const kt=1-Math.exp(-dt*4);glide(tilt,'x',tilt.tx,kt);glide(tilt,'y',tilt.ty,kt);
   if(!dirty)return;dirty=false;pose();aim();renderer.render(scene,camera)}
@@ -4331,15 +4328,7 @@ function jump(to){
   held=null;setZoom(1);hint();
   if(calm){jumpTo=null;calmJump=false;s=to;side=sides(s)[0];settle();ui();return}
   jumpTo=to;jumpAcc=.068;calmJump=true;dirty=true;ui()}
-function rotateView(d){cam.rotTo+=d*Math.PI/2;dirty=true}
-addEventListener('keydown',e=>{
-  if(e.ctrlKey&&e.shiftKey){
-    if(e.key==='+'||e.key==='='||e.code==='Equal'||e.code==='NumpadAdd'){e.preventDefault();rotateView(1);return}
-    if(e.key==='-'||e.key==='_'||e.code==='Minus'||e.code==='NumpadSubtract'){e.preventDefault();rotateView(-1);return}}
-  if(e.target.id==='seek')return;
-  if(e.key==='ArrowLeft')go(1);if(e.key==='ArrowRight')go(-1);
-  if(e.key==='Home'){e.preventDefault();jump(0)}if(e.key==='End'){e.preventDefault();jump(L)}
-  if(e.key==='Escape'){setZoom(1);if(cam.rotTo){cam.rotTo=0;dirty=true}}});
+addEventListener('keydown',e=>{if(e.target.id==='seek')return;if(e.key==='ArrowLeft')go(1);if(e.key==='ArrowRight')go(-1);if(e.key==='Home'){e.preventDefault();jump(0)}if(e.key==='End'){e.preventDefault();jump(L)}if(e.key==='Escape')setZoom(1)});
 $('first').onclick=()=>jump(0);$('last').onclick=()=>jump(L);
 $('next').onclick=()=>go(1);$('prev').onclick=()=>go(-1);
 $('seek').oninput=e=>{cancelJump();s=+e.target.value;side=sides(s)[0];held=null;setZoom(1);settle();ui()};
