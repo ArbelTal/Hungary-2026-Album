@@ -4158,10 +4158,10 @@ function sheet(){
         pa.position.setXYZ(q,x+nx*.00045,y+ny*.00045,z+nz*.00045);pa.normal.setXYZ(q,nx,ny,nz);pa.color.setXYZ(q,ao,ao,ao);
         pb.position.setXYZ(q,x-nx*.00045,y-ny*.00045,z-nz*.00045);pb.normal.setXYZ(q,-nx,-ny,-nz);pb.color.setXYZ(q,ao,ao,ao)}
       for(const p of[pa,pb])p.position.needsUpdate=p.normal.needsUpdate=p.color.needsUpdate=true}}}
-const sheets=Array.from({length:6},sheet);
+const sheets=Array.from({length:10},sheet);
 
 // ---- state. Leaf 0 and leaf 41 are the covers; leaf k holds pages 2k-1 and 2k.
-let s=0,side='L',single=false,dirty=true,held=null,jumpAnim=null;
+let s=0,side='L',single=false,dirty=true,held=null,jumpTo=null,jumpAcc=0,calmJump=false;
 const pos=new Float32Array(L);// 0 = lying on the left, 1 = turned to the right
 const dir=new Int8Array(L).fill(1);// last motion direction (+1 forward, -1 backward)
 const sides=n=>n<=1?['L']:n>=L-1?['R']:['R','L'];
@@ -4173,11 +4173,17 @@ function label(){
 function ui(){
   if(!sides(s).includes(side))side=sides(s)[0];
   $('pg').textContent=label();$('seek').value=s;$('seek').setAttribute('aria-valuetext',label());
-  $('prev').disabled=$('first').disabled=s===0&&!jumpAnim;
-  $('next').disabled=$('last').disabled=s===L&&!jumpAnim;
-  if(!jumpAnim){preload();trim()}dirty=true}
+  $('prev').disabled=$('first').disabled=s===0&&jumpTo===null;
+  $('next').disabled=$('last').disabled=s===L&&jumpTo===null;
+  if(jumpTo===null){preload();trim()}else{
+    // Preload ahead during full-album jump so every turning page shows its real photo
+    const jd=jumpTo>s?1:-1;
+    for(let step=0;step<=10;step++){const lf=s+jd*step;
+      if(lf>=0&&lf<L){const n0=2*lf,n1=2*lf+1;if(n0>=0&&n0<N)pic(n0);if(n1>=0&&n1<N)pic(n1)}}
+  }
+  dirty=true}
 const moving=()=>{let n=0;for(let i=0;i<L;i++)if(pos[i]!==(i<s?1:0))n++;return n};
-function cancelJump(){if(!jumpAnim)return;jumpAnim=null;settle()}
+function cancelJump(){jumpTo=null;calmJump=false}
 function go(d,noPan){
   cancelJump();
   if(single&&!noPan){const a=sides(s),j=a.indexOf(side)+d;if(a[j]){side=a[j];ui();return}}
@@ -4188,8 +4194,13 @@ function settle(){for(let i=0;i<L;i++)pos[i]=i<s?1:0}
 function hint(){$('hint').classList.add('off')}
 
 function pose(){
+  let lo=0;while(lo<L&&pos[lo]===1)lo++;       // first leaf not fully on the right
+  let hi=L-1;while(hi>=0&&pos[hi]===0)hi--;     // last leaf not fully on the left
   const p=ease5(pos[0]),q=ease5(pos[L-1]),open=p*(1-q);
-  setPic(front.art,Math.abs(s)<8||jumpAnim?0:-1);setPic(back.art,s>L-8||jumpAnim?N-1:-1);
+  const inR=Math.max(0,Math.min(lo-1,INNER)),inL=Math.max(0,INNER-Math.max(hi,0));
+  leftBlock(inL,hi+1<=INNER?2*Math.max(hi+1,1)-1:-1,open);
+  rightBlock(inR,lo-1>=1?2*Math.min(lo-1,INNER):-1,open);
+  setPic(front.art,Math.abs(s)<8?0:-1);setPic(back.art,s>L-8?N-1:-1);
   // The spine stands up when the book is closed and lies flat when it is open.
   spineEnd.visible=!(p===1&&q===0);
   let bx,by=C,fx,fy=C;
@@ -4199,34 +4210,13 @@ function pose(){
     spine.position.set(bx,by,0);spine.rotation.z=a}
   front.g.position.set(fx,fy,0);front.g.rotation.z=-Math.PI*p;
   back.g.position.set(bx,by,0);back.g.rotation.z=-Math.PI*q;
-
-  if(jumpAnim){
-    const j=jumpAnim,u=ease5(Math.max(0,Math.min(1,(j.t-j.i0)/j.iLen)));
-    const cur=j.fromIn+(j.toIn-j.fromIn)*u;
-    const inR=Math.max(0,Math.min(INNER,cur)),inL=Math.max(0,INNER-inR);
-    leftBlock(inL,inL>.05?j.faceL:-1,open);
-    rightBlock(inR,inR>.05?j.faceR:-1,open);
-    let k=0;
-    for(let m=0;m<j.leaves.length;m++){
-      const lt=(j.t-(j.p0+m*j.stag))/j.pDur;
-      if(lt>0&&lt<1&&k<sheets.length){
-        const pt=j.dir>0?lt:1-lt;
-        sheets[k++].show(j.leaves[m],pt,j.dir,open,k,true)}}
-    while(k<sheets.length)sheets[k++].hide();
-    return}
-
-  let lo=0;while(lo<L&&pos[lo]===1)lo++;       // first leaf not fully on the right
-  let hi=L-1;while(hi>=0&&pos[hi]===0)hi--;     // last leaf not fully on the left
-  const inR=Math.max(0,Math.min(lo-1,INNER)),inL=Math.max(0,INNER-Math.max(hi,0));
-  leftBlock(inL,hi+1<=INNER?2*Math.max(hi+1,1)-1:-1,open);
-  rightBlock(inR,lo-1>=1?2*Math.min(lo-1,INNER):-1,open);
   let k=0;
   for(let i=Math.max(1,lo);i<=Math.min(INNER,hi);i++)if(k<sheets.length)
-    sheets[k++].show(i,pos[i],dir[i],open,k,false);
+    sheets[k++].show(i,pos[i],dir[i],open,k,calmJump);
   while(k<sheets.length)sheets[k++].hide()}
 
 // ---- camera (shows clear 3D perspective & volume whether closed or open)
-const cam={x:-W/2,w:1,az:.24,ready:false},zoom={v:1,to:1,x:0,z:0,tx:0,tz:0},tilt={x:0,y:0,tx:0,ty:0};
+const cam={x:-W/2,w:1,az:.24,rot:0,rotTo:0,ready:false},zoom={v:1,to:1,x:0,z:0,tx:0,tz:0},tilt={x:0,y:0,tx:0,ty:0};
 let vw=1,vh=1,top0=0,bot0=0;
 function resize(){
   vw=innerWidth;vh=innerHeight;single=vw/vh<1;
@@ -4242,7 +4232,9 @@ function aim(){
   // Find the closest distance at which the book fits between the title and the buttons.
   const place=d=>{
     camera.position.set(cam.x+Math.sin(az)*d,lookY+cosA*d,Math.cos(az)*sinA*d);
-    camera.lookAt(cam.x,lookY,0);camera.updateMatrixWorld()};
+    camera.lookAt(cam.x,lookY,0);
+    if(cam.rot)camera.rotateZ(cam.rot);
+    camera.updateMatrixWorld()};
   camera.clearViewOffset();
   let a=1,b=14,mid=0;
   for(let i=0;i<18;i++){const d=(a+b)/2;place(d);let y1=-9,y0=9,xm=0;
@@ -4254,6 +4246,7 @@ function aim(){
   if(zoom.v>1.001){const d=b/zoom.v,k=Math.min(1,(zoom.v-1)*1.5);
     camera.position.set(cam.x+zoom.x+Math.sin(az)*d*(1-k),lookY+cosA*d,zoom.z+Math.cos(az)*sinA*d);
     camera.lookAt(cam.x+zoom.x,lookY,zoom.z);
+    if(cam.rot)camera.rotateZ(cam.rot);
     camera.setViewOffset(vw,vh,0,(want-mid)*vh/2*(1-k)+(want*vh/2)*k,vw,vh)}
   camera.updateMatrixWorld()}
 function wanted(){
@@ -4267,30 +4260,30 @@ let last=0;
 function frame(now){
   requestAnimationFrame(frame);const dt=Math.min(.05,(now-last)/1000||.016);last=now;step(dt)}
 function step(dt){
-  if(jumpAnim){
-    const j=jumpAnim;dirty=true;
-    j.t=Math.min(1,j.t+dt/j.dur);
-    if(j.dir>0){
-      pos[0]=j.from===0?Math.min(1,j.t/.36):1;
-      pos[L-1]=Math.max(0,Math.min(1,(j.t-j.cClose)/(1-j.cClose)));
-    }else{
-      pos[L-1]=j.from===L?1-Math.min(1,j.t/.36):0;
-      pos[0]=1-Math.max(0,Math.min(1,(j.t-j.cClose)/(1-j.cClose)));
-    }
-    const curS=Math.round(j.from+(j.to-j.from)*ease5(j.t));
-    if(curS!==s){s=curS;$('pg').textContent=label();$('seek').value=s;$('seek').setAttribute('aria-valuetext',label())}
-    if(j.t>=1){s=j.to;jumpAnim=null;side=sides(s)[0];settle();ui()}
-  }else{
-    for(let i=0;i<L;i++){if(held&&held.i===i)continue;
-      const to=i<s?1:0;if(pos[i]===to)continue;dirty=true;
-      dir[i]=to>pos[i]?1:-1;
-      const sp=dt/(i===0||i===L-1?1.15:1.05);
-      pos[i]=to?Math.min(1,pos[i]+sp):Math.max(0,pos[i]-sp)}
-    for(let i=L-2;i>=0;i--)if(pos[i]<pos[i+1])pos[i]=pos[i+1];// pages never pass through one another
-  }
+  if(jumpTo!==null){
+    const jd=jumpTo>s?1:-1;
+    // Wait gently for opening cover to open before fanning inner pages, and for last inner page before closing cover
+    const waitOpen=(jd>0&&s===1&&pos[0]<.48)||(jd<0&&s===L-1&&pos[L-1]>.52);
+    const waitClose=(jd>0&&s===L-1&&pos[INNER]<.55)||(jd<0&&s===1&&pos[1]>.45);
+    if(!waitOpen&&!waitClose){
+      jumpAcc+=dt;
+      while(jumpTo!==null&&jumpAcc>=.068&&moving()<sheets.length-1){
+        jumpAcc-=.068;s+=jd;
+        if(s===jumpTo){jumpTo=null;const a=sides(s);side=a[0]}
+        ui()}}}
+  let anyMov=false;
+  for(let i=0;i<L;i++){if(held&&held.i===i)continue;
+    const to=i<s?1:0;if(pos[i]===to)continue;dirty=true;anyMov=true;
+    dir[i]=to>pos[i]?1:-1;
+    const isCov=i===0||i===L-1;
+    const dur=calmJump?(isCov?.78:.50):(isCov?1.15:1.05);
+    const sp=dt/dur;
+    pos[i]=to?Math.min(1,pos[i]+sp):Math.max(0,pos[i]-sp)}
+  if(!anyMov&&jumpTo===null&&calmJump){calmJump=false;ui()}
+  for(let i=L-2;i>=0;i--)if(pos[i]<pos[i+1])pos[i]=pos[i+1];// pages never pass through one another
   const[x,w,az]=wanted(),k=calm||!cam.ready?1:1-Math.exp(-dt*(single?6:10));
   const glide=(o,key,to,r)=>{const d=to-o[key];if(d){dirty=true;o[key]=Math.abs(d)<.0004?to:o[key]+d*r}};
-  glide(cam,'x',x,k);glide(cam,'w',w,k);glide(cam,'az',az,k);cam.ready=true;
+  glide(cam,'x',x,k);glide(cam,'w',w,k);glide(cam,'az',az,k);glide(cam,'rot',cam.rotTo,k);cam.ready=true;
   const kz=calm?1:1-Math.exp(-dt*14);glide(zoom,'v',zoom.to,kz);glide(zoom,'x',zoom.to>1?zoom.tx:0,kz);glide(zoom,'z',zoom.to>1?zoom.tz:0,kz);
   const kt=1-Math.exp(-dt*4);glide(tilt,'x',tilt.tx,kt);glide(tilt,'y',tilt.ty,kt);
   if(!dirty)return;dirty=false;pose();aim();renderer.render(scene,camera)}
@@ -4334,32 +4327,19 @@ c.addEventListener('wheel',e=>{e.preventDefault();
   if(zoom.to>old){const f=1-old/zoom.to;zoom.tx+=(e.clientX-vw/2)*u*f;zoom.tz+=(e.clientY-(top0+vh-bot0)/2)*u*f;clampPan()}},{passive:false});
 c.addEventListener('contextmenu',e=>e.preventDefault());
 function jump(to){
-  if(s===to&&!jumpAnim)return;
+  if(s===to&&jumpTo===null)return;
   held=null;setZoom(1);hint();
-  if(calm){jumpAnim=null;s=to;side=sides(s)[0];settle();ui();return}
-  settle();
-  const from=s,d=to>from?1:-1;
-  const fromIn=Math.max(0,Math.min(INNER,from-1)),toIn=to===0?0:INNER;
-  const wasClosed=from===0||from===L;
-  const distIn=Math.abs(toIn-fromIn);
-  const leaves=[];
-  if(distIn>0){
-    if(wasClosed){leaves.push(d>0?1:INNER,20,d>0?INNER:1)}
-    else if(distIn===1){leaves.push(d>0?fromIn+1:fromIn)}
-    else{leaves.push(d>0?Math.min(INNER,fromIn+1):Math.max(1,fromIn),d>0?INNER:1)}
-  }
-  // Keep resting stack faces fixed on already-loaded/preloaded pages (zero blank flicker!)
-  const faceL=wasClosed?1:Math.min(2*INNER-1,Math.max(1,2*(fromIn+1)-1));
-  const faceR=wasClosed?2*INNER:Math.min(2*INNER,Math.max(2,2*fromIn));
-  for(const o of[0,-1,1]){const n=2*to+o;if(n>=0&&n<N)pic(n)}
-  pic(faceL);pic(faceR);
-  for(const lf of leaves){pic(2*lf-1);pic(2*lf)}
-  const dur=wasClosed?3.4:2.6;
-  const i0=wasClosed?.22:0,iLen=wasClosed?.50:.58,cClose=wasClosed?.64:.48;
-  const p0=wasClosed?.20:0,pDur=wasClosed?.36:.48,stag=wasClosed?.10:.14;
-  jumpAnim={from,to,dir:d,fromIn,toIn,leaves,faceL,faceR,t:0,dur,i0,iLen,cClose,p0,pDur,stag};
-  dirty=true;ui()}
-addEventListener('keydown',e=>{if(e.target.id==='seek')return;if(e.key==='ArrowLeft')go(1);if(e.key==='ArrowRight')go(-1);if(e.key==='Home'){e.preventDefault();jump(0)}if(e.key==='End'){e.preventDefault();jump(L)}if(e.key==='Escape')setZoom(1)});
+  if(calm){jumpTo=null;calmJump=false;s=to;side=sides(s)[0];settle();ui();return}
+  jumpTo=to;jumpAcc=.068;calmJump=true;dirty=true;ui()}
+function rotateView(d){cam.rotTo+=d*Math.PI/2;dirty=true}
+addEventListener('keydown',e=>{
+  if(e.ctrlKey&&e.shiftKey){
+    if(e.key==='+'||e.key==='='||e.code==='Equal'||e.code==='NumpadAdd'){e.preventDefault();rotateView(1);return}
+    if(e.key==='-'||e.key==='_'||e.code==='Minus'||e.code==='NumpadSubtract'){e.preventDefault();rotateView(-1);return}}
+  if(e.target.id==='seek')return;
+  if(e.key==='ArrowLeft')go(1);if(e.key==='ArrowRight')go(-1);
+  if(e.key==='Home'){e.preventDefault();jump(0)}if(e.key==='End'){e.preventDefault();jump(L)}
+  if(e.key==='Escape'){setZoom(1);if(cam.rotTo){cam.rotTo=0;dirty=true}}});
 $('first').onclick=()=>jump(0);$('last').onclick=()=>jump(L);
 $('next').onclick=()=>go(1);$('prev').onclick=()=>go(-1);
 $('seek').oninput=e=>{cancelJump();s=+e.target.value;side=sides(s)[0];held=null;setZoom(1);settle();ui()};
