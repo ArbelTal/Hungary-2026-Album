@@ -4117,13 +4117,13 @@ function sheet(){
   const gx=new Float32Array(n),gy=new Float32Array(n),gz=new Float32Array(n);
   const dL=new Float32Array(cols),dR=new Float32Array(cols),aos=new Float32Array(cols);
   return{hide(){a.visible=b.visible=false},
-    show(i,t,dirSign,open,slot){
+    show(i,t,dirSign,open,slot,gentle){
       a.visible=b.visible=true;setPic(a.material,2*i-1);setPic(b.material,2*i);
       const hL=(INNER-i+1)*STEP,hR=i*STEP;
       const ySL=restY(0,hL,open),ySR=restY(0,hR,open),et=ease5(t);
       const ySpine=ySL+(ySR-ySL)*et,ds=W/SEG;
       for(let k=0;k<cols;k++){const u=k/SEG;dL[k]=restY(u,hL,open)-ySL;dR[k]=restY(u,hR,open)-ySR;aos[k]=gutterAO(u,open)}
-      const spread=.36;
+      const spread=gentle?.16:.36,peelK=gentle?.52:.92,dragK=gentle?.28:.46,dzK=gentle?.03:.075;
       for(let iz=0;iz<rows;iz++){
         const v=iz/SZ,z0=(v-.5)*H;
         // Diagonal corner-peel timing: bottom-outer corner (v=1) lifts first, top-outer (v=0) follows smoothly
@@ -4137,12 +4137,12 @@ function sheet(){
           const uBlend=Math.pow(u,.55);
           const tz=t+(tRow-t)*uBlend,e=ease5(tz),se=Math.sin(Math.PI*e),se2=se*se;
           // Supple corner peel + natural mid-air paper roll + cushioned landing
-          const peel=.92*Math.sin(2*Math.PI*e)*se*Math.pow(u,1.15);
-          const drag=-dirSign*.46*se2*Math.pow(u,1.35);
+          const peel=peelK*Math.sin(2*Math.PI*e)*se*Math.pow(u,1.15);
+          const drag=-dirSign*dragK*se2*Math.pow(u,1.35);
           const f=Math.max(0,Math.min(Math.PI,Math.PI*e+peel+drag));
           if(k){x-=Math.cos(f)*ds;y+=Math.sin(f)*ds}
           // Subtle inward diagonal tuck as the bottom corner curls across
-          const dz=-.075*H*Math.pow(u,1.6)*se*Math.max(0,v-.2);
+          const dz=-dzK*H*Math.pow(u,1.6)*se*Math.max(0,v-.2);
           const lift=(1-e)*(1-e)*dL[k]+e*e*dR[k]+(.0016+slot*.0006)*se;
           gx[q]=x;gy[q]=y+lift;gz[q]=z0+dz}}
       const pa=a.geometry.attributes,pb=b.geometry.attributes;
@@ -4158,10 +4158,10 @@ function sheet(){
         pa.position.setXYZ(q,x+nx*.00045,y+ny*.00045,z+nz*.00045);pa.normal.setXYZ(q,nx,ny,nz);pa.color.setXYZ(q,ao,ao,ao);
         pb.position.setXYZ(q,x-nx*.00045,y-ny*.00045,z-nz*.00045);pb.normal.setXYZ(q,-nx,-ny,-nz);pb.color.setXYZ(q,ao,ao,ao)}
       for(const p of[pa,pb])p.position.needsUpdate=p.normal.needsUpdate=p.color.needsUpdate=true}}}
-const sheets=Array.from({length:12},sheet);
+const sheets=Array.from({length:6},sheet);
 
 // ---- state. Leaf 0 and leaf 41 are the covers; leaf k holds pages 2k-1 and 2k.
-let s=0,side='L',single=false,dirty=true,held=null,jumpTo=null,jumpAcc=0,fastFlip=false;
+let s=0,side='L',single=false,dirty=true,held=null,jumpAnim=null;
 const pos=new Float32Array(L);// 0 = lying on the left, 1 = turned to the right
 const dir=new Int8Array(L).fill(1);// last motion direction (+1 forward, -1 backward)
 const sides=n=>n<=1?['L']:n>=L-1?['R']:['R','L'];
@@ -4173,12 +4173,13 @@ function label(){
 function ui(){
   if(!sides(s).includes(side))side=sides(s)[0];
   $('pg').textContent=label();$('seek').value=s;$('seek').setAttribute('aria-valuetext',label());
-  $('prev').disabled=$('first').disabled=s===0&&jumpTo===null;
-  $('next').disabled=$('last').disabled=s===L&&jumpTo===null;
-  if(jumpTo===null){preload();trim()}dirty=true}
+  $('prev').disabled=$('first').disabled=s===0&&!jumpAnim;
+  $('next').disabled=$('last').disabled=s===L&&!jumpAnim;
+  if(!jumpAnim){preload();trim()}dirty=true}
 const moving=()=>{let n=0;for(let i=0;i<L;i++)if(pos[i]!==(i<s?1:0))n++;return n};
+function cancelJump(){if(!jumpAnim)return;jumpAnim=null;settle()}
 function go(d,noPan){
-  jumpTo=null;fastFlip=false;
+  cancelJump();
   if(single&&!noPan){const a=sides(s),j=a.indexOf(side)+d;if(a[j]){side=a[j];ui();return}}
   if(s+d<0||s+d>L||moving()>=sheets.length-1)return;
   s+=d;const a=sides(s);side=d>0?a[0]:a[a.length-1];zoom.to=1;hint();
@@ -4187,13 +4188,8 @@ function settle(){for(let i=0;i<L;i++)pos[i]=i<s?1:0}
 function hint(){$('hint').classList.add('off')}
 
 function pose(){
-  let lo=0;while(lo<L&&pos[lo]===1)lo++;       // first leaf not fully on the right
-  let hi=L-1;while(hi>=0&&pos[hi]===0)hi--;     // last leaf not fully on the left
   const p=ease5(pos[0]),q=ease5(pos[L-1]),open=p*(1-q);
-  const inR=Math.max(0,Math.min(lo-1,INNER)),inL=Math.max(0,INNER-Math.max(hi,0));
-  leftBlock(inL,hi+1<=INNER?2*Math.max(hi+1,1)-1:-1,open);
-  rightBlock(inR,lo-1>=1?2*Math.min(lo-1,INNER):-1,open);
-  setPic(front.art,Math.abs(s)<8?0:-1);setPic(back.art,s>L-8?N-1:-1);
+  setPic(front.art,Math.abs(s)<8||jumpAnim?0:-1);setPic(back.art,s>L-8||jumpAnim?N-1:-1);
   // The spine stands up when the book is closed and lies flat when it is open.
   spineEnd.visible=!(p===1&&q===0);
   let bx,by=C,fx,fy=C;
@@ -4203,9 +4199,31 @@ function pose(){
     spine.position.set(bx,by,0);spine.rotation.z=a}
   front.g.position.set(fx,fy,0);front.g.rotation.z=-Math.PI*p;
   back.g.position.set(bx,by,0);back.g.rotation.z=-Math.PI*q;
+
+  if(jumpAnim){
+    const j=jumpAnim,u=ease5(Math.max(0,Math.min(1,(j.t-j.i0)/j.iLen)));
+    const cur=j.fromIn+(j.toIn-j.fromIn)*u;
+    const inR=Math.max(0,Math.min(INNER,cur)),inL=Math.max(0,INNER-inR);
+    const lIdx=Math.min(INNER,Math.max(1,Math.ceil(inR)+1)),rIdx=Math.min(INNER,Math.max(1,Math.floor(inR)));
+    leftBlock(inL,inL>.05?2*lIdx-1:-1,open);
+    rightBlock(inR,inR>.05?2*rIdx:-1,open);
+    let k=0;
+    for(let m=0;m<j.leaves.length;m++){
+      const lt=(j.t-(j.i0+m*j.stag))/j.pDur;
+      if(lt>0&&lt<1&&k<sheets.length){
+        const pt=j.dir>0?lt:1-lt;
+        sheets[k++].show(j.leaves[m],pt,j.dir,open,k,true)}}
+    while(k<sheets.length)sheets[k++].hide();
+    return}
+
+  let lo=0;while(lo<L&&pos[lo]===1)lo++;       // first leaf not fully on the right
+  let hi=L-1;while(hi>=0&&pos[hi]===0)hi--;     // last leaf not fully on the left
+  const inR=Math.max(0,Math.min(lo-1,INNER)),inL=Math.max(0,INNER-Math.max(hi,0));
+  leftBlock(inL,hi+1<=INNER?2*Math.max(hi+1,1)-1:-1,open);
+  rightBlock(inR,lo-1>=1?2*Math.min(lo-1,INNER):-1,open);
   let k=0;
   for(let i=Math.max(1,lo);i<=Math.min(INNER,hi);i++)if(k<sheets.length)
-    sheets[k++].show(i,pos[i],dir[i],open,k);
+    sheets[k++].show(i,pos[i],dir[i],open,k,false);
   while(k<sheets.length)sheets[k++].hide()}
 
 // ---- camera (shows clear 3D perspective & volume whether closed or open)
@@ -4250,25 +4268,27 @@ let last=0;
 function frame(now){
   requestAnimationFrame(frame);const dt=Math.min(.05,(now-last)/1000||.016);last=now;step(dt)}
 function step(dt){
-  if(jumpTo!==null){
-    const jd=jumpTo>s?1:-1;
-    const waitCover=(jd>0&&s===1&&pos[0]<.35)||(jd<0&&s===L-1&&pos[L-1]>.65);
-    if(!waitCover){
-      jumpAcc+=dt;
-      while(jumpTo!==null&&jumpAcc>=.022&&moving()<sheets.length-1){
-        jumpAcc-=.022;s+=jd;
-        if(s===jumpTo){jumpTo=null;const a=sides(s);side=a[0]}
-        ui()}}}
-  let anyMov=false;
-  for(let i=0;i<L;i++){if(held&&held.i===i)continue;
-    const to=i<s?1:0;if(pos[i]===to)continue;dirty=true;anyMov=true;
-    dir[i]=to>pos[i]?1:-1;
-    const isCov=i===0||i===L-1;
-    const dur=fastFlip?(isCov?.52:.25):(isCov?1.15:1.05);
-    const sp=dt/dur;
-    pos[i]=to?Math.min(1,pos[i]+sp):Math.max(0,pos[i]-sp)}
-  if(!anyMov&&jumpTo===null&&fastFlip){fastFlip=false;ui()}
-  for(let i=L-2;i>=0;i--)if(pos[i]<pos[i+1])pos[i]=pos[i+1];// pages never pass through one another
+  if(jumpAnim){
+    const j=jumpAnim;dirty=true;
+    j.t=Math.min(1,j.t+dt/j.dur);
+    if(j.dir>0){
+      pos[0]=j.from===0?Math.min(1,j.t/.38):1;
+      pos[L-1]=Math.max(0,Math.min(1,(j.t-j.cClose)/(1-j.cClose)));
+    }else{
+      pos[L-1]=j.from===L?1-Math.min(1,j.t/.38):0;
+      pos[0]=1-Math.max(0,Math.min(1,(j.t-j.cClose)/(1-j.cClose)));
+    }
+    const curS=Math.round(j.from+(j.to-j.from)*ease5(j.t));
+    if(curS!==s){s=curS;ui()}
+    if(j.t>=1){s=j.to;jumpAnim=null;side=sides(s)[0];settle();ui()}
+  }else{
+    for(let i=0;i<L;i++){if(held&&held.i===i)continue;
+      const to=i<s?1:0;if(pos[i]===to)continue;dirty=true;
+      dir[i]=to>pos[i]?1:-1;
+      const sp=dt/(i===0||i===L-1?1.15:1.05);
+      pos[i]=to?Math.min(1,pos[i]+sp):Math.max(0,pos[i]-sp)}
+    for(let i=L-2;i>=0;i--)if(pos[i]<pos[i+1])pos[i]=pos[i+1];// pages never pass through one another
+  }
   const[x,w,az]=wanted(),k=calm||!cam.ready?1:1-Math.exp(-dt*(single?6:10));
   const glide=(o,key,to,r)=>{const d=to-o[key];if(d){dirty=true;o[key]=Math.abs(d)<.0004?to:o[key]+d*r}};
   glide(cam,'x',x,k);glide(cam,'w',w,k);glide(cam,'az',az,k);cam.ready=true;
@@ -4315,16 +4335,31 @@ c.addEventListener('wheel',e=>{e.preventDefault();
   if(zoom.to>old){const f=1-old/zoom.to;zoom.tx+=(e.clientX-vw/2)*u*f;zoom.tz+=(e.clientY-(top0+vh-bot0)/2)*u*f;clampPan()}},{passive:false});
 c.addEventListener('contextmenu',e=>e.preventDefault());
 function jump(to){
-  if(s===to&&jumpTo===null)return;
+  if(s===to&&!jumpAnim)return;
   held=null;setZoom(1);hint();
-  if(calm){jumpTo=null;fastFlip=false;s=to;side=sides(s)[0];settle();ui();return}
-  // Preload destination cover/spread immediately so it renders crisp on arrival
-  for(const d of[0,-1,1]){const n=2*to+d;if(n>=0&&n<N)pic(n)}
-  jumpTo=to;jumpAcc=.022;fastFlip=true;dirty=true;ui()}
+  if(calm){jumpAnim=null;s=to;side=sides(s)[0];settle();ui();return}
+  settle();
+  const from=s,d=to>from?1:-1;
+  const fromIn=Math.max(0,Math.min(INNER,from-1)),toIn=to===0?0:INNER;
+  const count=Math.min(4,Math.abs(toIn-fromIn));
+  const leaves=[];
+  for(let m=0;m<count;m++){
+    const f=count===1?.5:m/(count-1);
+    const idx=Math.round(fromIn+(toIn-fromIn)*(0.15+0.7*f));
+    leaves.push(Math.max(1,Math.min(INNER,idx)))}
+  // Preload destination cover & the few gliding pages so everything is crisp
+  for(const o of[0,-1,1]){const n=2*to+o;if(n>=0&&n<N)pic(n)}
+  for(const lf of leaves){pic(2*lf-1);pic(2*lf)}
+  const wasClosed=from===0||from===L;
+  const i0=wasClosed?.14:0,iLen=wasClosed?.58:.66,cClose=wasClosed?.64:.56;
+  const dur=wasClosed?1.75:1.30;
+  const pDur=wasClosed?.38:.42,stag=count>1?Math.min(.08,(iLen-pDur)/(count-1)+.03):0;
+  jumpAnim={from,to,dir:d,fromIn,toIn,leaves,t:0,dur,i0,iLen,cClose,pDur,stag:Math.max(.06,stag)};
+  dirty=true;ui()}
 addEventListener('keydown',e=>{if(e.target.id==='seek')return;if(e.key==='ArrowLeft')go(1);if(e.key==='ArrowRight')go(-1);if(e.key==='Home'){e.preventDefault();jump(0)}if(e.key==='End'){e.preventDefault();jump(L)}if(e.key==='Escape')setZoom(1)});
 $('first').onclick=()=>jump(0);$('last').onclick=()=>jump(L);
 $('next').onclick=()=>go(1);$('prev').onclick=()=>go(-1);
-$('seek').oninput=e=>{jumpTo=null;fastFlip=false;s=+e.target.value;side=sides(s)[0];held=null;setZoom(1);settle();ui()};
+$('seek').oninput=e=>{cancelJump();s=+e.target.value;side=sides(s)[0];held=null;setZoom(1);settle();ui()};
 addEventListener('resize',resize);
 c.addEventListener('webglcontextrestored',()=>{for(const e of cache.values())if(e.tex)e.tex.needsUpdate=true;dirty=true});
 resize();
