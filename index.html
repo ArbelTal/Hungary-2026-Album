@@ -4294,12 +4294,28 @@ function step(dt){
   const kt=1-Math.exp(-dt*4);glide(tilt,'x',tilt.tx,kt);glide(tilt,'y',tilt.ty,kt);
   if(!dirty)return;dirty=false;pose();aim();renderer.render(scene,camera)}
 
-// ---- hover photo enlarge (raycast curved pages against detected photo frames)
+// ---- hover (desktop) & long-press (mobile) photo enlarge
 const ray=new THREE.Raycaster(),ndc=new THREE.Vector2();
 const popEl=$('pop'),popC=$('popc'),popCtx=popC.getContext('2d');
-let hovKey='',hovTimer=0;
+let hovKey='',hovTimer=0,lpTimer=0,longPressing=false;
 function hidePop(){clearTimeout(hovTimer);hovTimer=0;hovKey='';popEl.className=''}
-function showPop(page,r,sideCls){
+function hitPhoto(cx,cy){
+  if(zoom.to>1||held||jumpTo!==null||moving()||pos[0]<1||pos[L-1]>0)return null;
+  ndc.set((cx/vw)*2-1,-(cy/vh)*2+1);
+  ray.setFromCamera(ndc,camera);
+  const targets=[];
+  if(leftBlock.face>0)targets.push(leftBlock.mesh);
+  if(rightBlock.face>0)targets.push(rightBlock.mesh);
+  if(!targets.length)return null;
+  const hits=ray.intersectObjects(targets,false);
+  if(!hits.length)return null;
+  const hit=hits[0],blk=hit.object===leftBlock.mesh?leftBlock:rightBlock;
+  const page=blk.face,rects=RECTS[page];
+  if(!rects||!rects.length||!hit.uv)return null;
+  const u=hit.uv.x,v=1-hit.uv.y;
+  for(const r of rects)if(u>=r[0]&&u<=r[2]&&v>=r[1]&&v<=r[3])return{page,r,sideCls:blk===leftBlock?'R':'L'};
+  return null}
+function showPop(page,r,sideCls,centered){
   const e=cache.get(page);if(!e||!e.tex||!e.tex.image)return;
   const im=e.tex.image,iw=im.naturalWidth||im.width,ih=im.naturalHeight||im.height;
   const pad=4,sx=Math.max(0,Math.round(r[0]*iw)+pad),sy=Math.max(0,Math.round(r[1]*ih)+pad);
@@ -4307,56 +4323,55 @@ function showPop(page,r,sideCls){
   popC.width=sw;popC.height=sh;
   popCtx.imageSmoothingEnabled=true;popCtx.imageSmoothingQuality='high';
   popCtx.drawImage(im,sx,sy,sw,sh,0,0,sw,sh);
-  const maxW=vw*(single?.86:.48),maxH=vh*.82,sc=Math.min(maxW/sw,maxH/sh);
+  const full=centered||single;
+  const maxW=vw*(full?.88:.48),maxH=vh*(full?.76:.82),sc=Math.min(maxW/sw,maxH/sh);
   popC.style.width=Math.round(sw*sc)+'px';popC.style.height=Math.round(sh*sc)+'px';
-  popEl.className='on'+(single?'':' '+sideCls)}
+  popEl.className='on'+(full?'':' '+sideCls)}
 function checkHover(cx,cy){
-  if(zoom.to>1||g0||held||jumpTo!==null||moving()||pos[0]<1||pos[L-1]>0){hidePop();return}
-  ndc.set((cx/vw)*2-1,-(cy/vh)*2+1);
-  ray.setFromCamera(ndc,camera);
-  const targets=[];
-  if(leftBlock.face>0)targets.push(leftBlock.mesh);
-  if(rightBlock.face>0)targets.push(rightBlock.mesh);
-  if(!targets.length){hidePop();return}
-  const hits=ray.intersectObjects(targets,false);
-  if(!hits.length){hidePop();return}
-  const hit=hits[0],blk=hit.object===leftBlock.mesh?leftBlock:rightBlock;
-  const page=blk.face,rects=RECTS[page];
-  if(!rects||!rects.length||!hit.uv){hidePop();return}
-  const u=hit.uv.x,v=1-hit.uv.y;
-  let found=null;
-  for(const r of rects)if(u>=r[0]&&u<=r[2]&&v>=r[1]&&v<=r[3]){found=r;break}
-  if(!found){hidePop();return}
-  const key=page+':'+found.join(',');
+  if(g0){hidePop();return}
+  const h=hitPhoto(cx,cy);
+  if(!h){hidePop();return}
+  const key=h.page+':'+h.r.join(',');
   if(key===hovKey)return;
   hovKey=key;clearTimeout(hovTimer);
-  const sideCls=blk===leftBlock?'R':'L';
-  if(popEl.classList.contains('on'))showPop(page,found,sideCls);
-  else hovTimer=setTimeout(()=>{if(hovKey===key)showPop(page,found,sideCls)},170)}
+  if(popEl.classList.contains('on'))showPop(h.page,h.r,h.sideCls,false);
+  else hovTimer=setTimeout(()=>{if(hovKey===key)showPop(h.page,h.r,h.sideCls,false)},170)}
 
 // ---- input
 const c=$('c'),pts=new Map();let g0=null,pinch=null,lastTap=0,tapTimer=0;
 const perPx=()=>2*Math.tan(camera.fov*Math.PI/360)*camera.position.y/vh;
 function setZoom(z){hidePop();zoom.to=Math.max(1,Math.min(4,z));if(zoom.to<1.04)zoom.to=1;if(zoom.to===1)zoom.tx=zoom.tz=0;clampPan();hint();dirty=true}
 function zoomAt(px,py){const u=perPx();setZoom(2.2);zoom.tx=(px-vw/2)*u;zoom.tz=(py-(top0+vh-bot0)/2)*u;clampPan()}
-c.addEventListener('pointerdown',e=>{hidePop();c.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);
+c.addEventListener('pointerdown',e=>{
+  clearTimeout(lpTimer);longPressing=false;hidePop();
+  c.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);
   if(pts.size===2){if(held){held=null}g0=null;const[a,b]=[...pts.values()];pinch={d:Math.hypot(a[0]-b[0],a[1]-b[1]),z:zoom.to,x:(a[0]+b[0])/2,y:(a[1]+b[1])/2};return}
-  g0={x:e.clientX,y:e.clientY,tx:zoom.tx,tz:zoom.tz,t:performance.now(),moved:false}});
+  g0={x:e.clientX,y:e.clientY,tx:zoom.tx,tz:zoom.tz,t:performance.now(),moved:false};
+  if(e.pointerType!=='mouse'&&zoom.to===1){
+    const sx=e.clientX,sy=e.clientY;
+    lpTimer=setTimeout(()=>{
+      if(!g0||g0.moved||pts.size!==1)return;
+      const h=hitPhoto(sx,sy);if(!h)return;
+      longPressing=true;showPop(h.page,h.r,h.sideCls,true);
+      if(navigator.vibrate)navigator.vibrate(15)},300)}});
 c.addEventListener('pointerleave',hidePop);
 c.addEventListener('pointermove',e=>{
   if(e.pointerType==='mouse'){if(!calm){tilt.tx=(e.clientX/vw-.5)*2;tilt.ty=(e.clientY/vh-.5)*2}if(!pts.size)checkHover(e.clientX,e.clientY)}
   if(!pts.has(e.pointerId))return;pts.set(e.pointerId,[e.clientX,e.clientY]);
+  if(longPressing)return;
   if(pinch&&pts.size===2){const[a,b]=[...pts.values()],mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2,u=perPx();
     setZoom(pinch.z*Math.hypot(a[0]-b[0],a[1]-b[1])/pinch.d);zoom.tx-=(mx-pinch.x)*u;zoom.tz-=(my-pinch.y)*u;pinch.x=mx;pinch.y=my;clampPan();return}
   if(!g0)return;const dx=e.clientX-g0.x,dy=e.clientY-g0.y;
-  if(!g0.moved){if(Math.hypot(dx,dy)<8)return;g0.moved=true;c.classList.add('drag');
+  if(!g0.moved){if(Math.hypot(dx,dy)<8)return;clearTimeout(lpTimer);g0.moved=true;c.classList.add('drag');
     if(zoom.to===1&&Math.abs(dx)>Math.abs(dy)){
       const d=dx>0?1:-1,a=sides(s);
       if(!(single&&a[a.indexOf(side)+d])&&!moving()&&s+d>=0&&s+d<=L){held={i:d>0?s:s-1,d};dir[held.i]=d;hint()}}}
   if(zoom.to>1){const u=perPx();zoom.tx=g0.tx-dx*u;zoom.tz=g0.tz-dy*u;clampPan();dirty=true}
   else if(held){const f=Math.max(0,Math.min(1,dx*held.d/(vw*(single?.9:.6))));pos[held.i]=held.d>0?f:1-f;dirty=true}});
 function up(e){
+  clearTimeout(lpTimer);
   if(!pts.delete(e.pointerId))return;c.classList.remove('drag');
+  if(longPressing){longPressing=false;hidePop();g0=null;return}
   if(pinch){if(pts.size===0)pinch=null;return}
   if(!g0)return;const g=g0;g0=null;const dx=e.clientX-g.x,quick=performance.now()-g.t<350;
   if(held){const h=held;held=null;const f=h.d>0?pos[h.i]:1-pos[h.i];
