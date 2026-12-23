@@ -4354,7 +4354,7 @@ function jump(to){
   for(const o of[0,-1,1]){const n=2*to+o;if(n>=0&&n<N)pic(n)}
   pic(faceL);pic(faceR);
   for(const lf of leaves){pic(2*lf-1);pic(2*lf)}
-  const dur=wasClosed?1.95:1.45;
+  const dur=wasClosed?3.4:2.6;
   const i0=wasClosed?.22:0,iLen=wasClosed?.50:.58,cClose=wasClosed?.64:.48;
   const p0=wasClosed?.20:0,pDur=wasClosed?.36:.48,stag=wasClosed?.10:.14;
   jumpAnim={from,to,dir:d,fromIn,toIn,leaves,faceL,faceR,t:0,dur,i0,iLen,cClose,p0,pDur,stag};
