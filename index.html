@@ -4158,10 +4158,10 @@ function sheet(){
         pa.position.setXYZ(q,x+nx*.00045,y+ny*.00045,z+nz*.00045);pa.normal.setXYZ(q,nx,ny,nz);pa.color.setXYZ(q,ao,ao,ao);
         pb.position.setXYZ(q,x-nx*.00045,y-ny*.00045,z-nz*.00045);pb.normal.setXYZ(q,-nx,-ny,-nz);pb.color.setXYZ(q,ao,ao,ao)}
       for(const p of[pa,pb])p.position.needsUpdate=p.normal.needsUpdate=p.color.needsUpdate=true}}}
-const sheets=Array.from({length:6},sheet);
+const sheets=Array.from({length:12},sheet);
 
 // ---- state. Leaf 0 and leaf 41 are the covers; leaf k holds pages 2k-1 and 2k.
-let s=0,side='L',single=false,dirty=true,held=null;
+let s=0,side='L',single=false,dirty=true,held=null,jumpTo=null,jumpAcc=0,fastFlip=false;
 const pos=new Float32Array(L);// 0 = lying on the left, 1 = turned to the right
 const dir=new Int8Array(L).fill(1);// last motion direction (+1 forward, -1 backward)
 const sides=n=>n<=1?['L']:n>=L-1?['R']:['R','L'];
@@ -4173,9 +4173,12 @@ function label(){
 function ui(){
   if(!sides(s).includes(side))side=sides(s)[0];
   $('pg').textContent=label();$('seek').value=s;$('seek').setAttribute('aria-valuetext',label());
-  $('prev').disabled=$('first').disabled=s===0;$('next').disabled=$('last').disabled=s===L;preload();trim();dirty=true}
+  $('prev').disabled=$('first').disabled=s===0&&jumpTo===null;
+  $('next').disabled=$('last').disabled=s===L&&jumpTo===null;
+  if(jumpTo===null){preload();trim()}dirty=true}
 const moving=()=>{let n=0;for(let i=0;i<L;i++)if(pos[i]!==(i<s?1:0))n++;return n};
 function go(d,noPan){
+  jumpTo=null;fastFlip=false;
   if(single&&!noPan){const a=sides(s),j=a.indexOf(side)+d;if(a[j]){side=a[j];ui();return}}
   if(s+d<0||s+d>L||moving()>=sheets.length-1)return;
   s+=d;const a=sides(s);side=d>0?a[0]:a[a.length-1];zoom.to=1;hint();
@@ -4247,11 +4250,24 @@ let last=0;
 function frame(now){
   requestAnimationFrame(frame);const dt=Math.min(.05,(now-last)/1000||.016);last=now;step(dt)}
 function step(dt){
+  if(jumpTo!==null){
+    const jd=jumpTo>s?1:-1;
+    const waitCover=(jd>0&&s===1&&pos[0]<.35)||(jd<0&&s===L-1&&pos[L-1]>.65);
+    if(!waitCover){
+      jumpAcc+=dt;
+      while(jumpTo!==null&&jumpAcc>=.022&&moving()<sheets.length-1){
+        jumpAcc-=.022;s+=jd;
+        if(s===jumpTo){jumpTo=null;const a=sides(s);side=a[0]}
+        ui()}}}
+  let anyMov=false;
   for(let i=0;i<L;i++){if(held&&held.i===i)continue;
-    const to=i<s?1:0;if(pos[i]===to)continue;dirty=true;
+    const to=i<s?1:0;if(pos[i]===to)continue;dirty=true;anyMov=true;
     dir[i]=to>pos[i]?1:-1;
-    const sp=dt/(i===0||i===L-1?1.15:1.05);
+    const isCov=i===0||i===L-1;
+    const dur=fastFlip?(isCov?.52:.25):(isCov?1.15:1.05);
+    const sp=dt/dur;
     pos[i]=to?Math.min(1,pos[i]+sp):Math.max(0,pos[i]-sp)}
+  if(!anyMov&&jumpTo===null&&fastFlip){fastFlip=false;ui()}
   for(let i=L-2;i>=0;i--)if(pos[i]<pos[i+1])pos[i]=pos[i+1];// pages never pass through one another
   const[x,w,az]=wanted(),k=calm||!cam.ready?1:1-Math.exp(-dt*(single?6:10));
   const glide=(o,key,to,r)=>{const d=to-o[key];if(d){dirty=true;o[key]=Math.abs(d)<.0004?to:o[key]+d*r}};
@@ -4298,11 +4314,17 @@ c.addEventListener('wheel',e=>{e.preventDefault();
   const old=zoom.to,u=perPx();setZoom(old*Math.exp(-e.deltaY*.0015));
   if(zoom.to>old){const f=1-old/zoom.to;zoom.tx+=(e.clientX-vw/2)*u*f;zoom.tz+=(e.clientY-(top0+vh-bot0)/2)*u*f;clampPan()}},{passive:false});
 c.addEventListener('contextmenu',e=>e.preventDefault());
-function jump(to){if(s===to)return;s=to;side=sides(s)[0];held=null;setZoom(1);settle();hint();ui()}
+function jump(to){
+  if(s===to&&jumpTo===null)return;
+  held=null;setZoom(1);hint();
+  if(calm){jumpTo=null;fastFlip=false;s=to;side=sides(s)[0];settle();ui();return}
+  // Preload destination cover/spread immediately so it renders crisp on arrival
+  for(const d of[0,-1,1]){const n=2*to+d;if(n>=0&&n<N)pic(n)}
+  jumpTo=to;jumpAcc=.022;fastFlip=true;dirty=true;ui()}
 addEventListener('keydown',e=>{if(e.target.id==='seek')return;if(e.key==='ArrowLeft')go(1);if(e.key==='ArrowRight')go(-1);if(e.key==='Home'){e.preventDefault();jump(0)}if(e.key==='End'){e.preventDefault();jump(L)}if(e.key==='Escape')setZoom(1)});
 $('first').onclick=()=>jump(0);$('last').onclick=()=>jump(L);
 $('next').onclick=()=>go(1);$('prev').onclick=()=>go(-1);
-$('seek').oninput=e=>{s=+e.target.value;side=sides(s)[0];held=null;setZoom(1);settle();ui()};
+$('seek').oninput=e=>{jumpTo=null;fastFlip=false;s=+e.target.value;side=sides(s)[0];held=null;setZoom(1);settle();ui()};
 addEventListener('resize',resize);
 c.addEventListener('webglcontextrestored',()=>{for(const e of cache.values())if(e.tex)e.tex.needsUpdate=true;dirty=true});
 resize();
